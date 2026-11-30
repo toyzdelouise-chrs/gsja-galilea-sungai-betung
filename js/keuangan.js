@@ -29,9 +29,11 @@
 
   // State Master
   let keluargaList = [];
-  let keluargaMap = new Map();
+  let keluargaMap = new Map(); // key: keluarga.id
+  let keluargaByKodeMap = new Map(); // key: kode_kk (dari tabel keluarga)
+  let kodeKkInfoMap = new Map(); // key: kode_kk (gabungan dari jemaat & keluarga)
   let jemaatList = [];
-  let jemaatMap = new Map();
+  let jemaatMap = new Map(); // key: String(jemaat.id)
 
   let dataPersepuluhan = [];
   let dataPembangunan = [];
@@ -76,6 +78,100 @@
     if (!el) return;
     el.textContent = text;
     el.style.color = isError ? "#b91c1c" : "#15803d";
+  }
+
+  // Helper kompatibel kolom baru (kode_kk, status_keluarga, nama_lengkap) & lama
+  function getNamaJemaat(jemaat) {
+    if (!jemaat) return "Tanpa Nama";
+    return jemaat.nama_lengkap || jemaat.nama || "Tanpa Nama";
+  }
+
+  function getStatusKeluarga(jemaat) {
+    if (!jemaat) return "Anggota";
+    return (
+      jemaat.status_keluarga ||
+      jemaat.hubungan_keluarga ||
+      jemaat.hubungan ||
+      "Anggota"
+    );
+  }
+
+  function buildKodeKkInfoMap() {
+    kodeKkInfoMap = new Map();
+
+    // 1. Masukkan data dari tabel keluarga (jika ada)
+    keluargaList.forEach((kk) => {
+      if (!kk.kode_kk) return;
+      kodeKkInfoMap.set(kk.kode_kk, {
+        id: kk.id,
+        kode_kk: kk.kode_kk,
+        nama_kepala_keluarga: kk.nama_kepala_keluarga || "Tanpa Nama",
+      });
+    });
+
+    // 2. Sinkronkan dengan kolom kode_kk & status_keluarga dari tabel jemaat
+    jemaatList.forEach((j) => {
+      if (!j.kode_kk) return;
+      const nama = getNamaJemaat(j);
+      const status = getStatusKeluarga(j);
+      const existing = kodeKkInfoMap.get(j.kode_kk);
+      const kkRow = keluargaByKodeMap.get(j.kode_kk);
+
+      if (!existing || status === "Kepala Keluarga") {
+        kodeKkInfoMap.set(j.kode_kk, {
+          id: existing?.id || kkRow?.id || j.keluarga_id || null,
+          kode_kk: j.kode_kk,
+          nama_kepala_keluarga: nama,
+        });
+      }
+    });
+  }
+
+  function resolveKkFromJemaat(jemaat) {
+    if (!jemaat) return null;
+
+    if (jemaat.kode_kk) {
+      const info = kodeKkInfoMap.get(jemaat.kode_kk);
+      if (info) return info;
+      return {
+        id: jemaat.keluarga_id || null,
+        kode_kk: jemaat.kode_kk,
+        nama_kepala_keluarga: getNamaJemaat(jemaat),
+      };
+    }
+
+    if (jemaat.keluarga_id && keluargaMap.has(jemaat.keluarga_id)) {
+      return keluargaMap.get(jemaat.keluarga_id);
+    }
+
+    return null;
+  }
+
+  function resolveKkFromRow(keluargaId, jemaatId) {
+    if (keluargaId && keluargaMap.has(keluargaId)) {
+      return keluargaMap.get(keluargaId);
+    }
+    if (jemaatId) {
+      const jemaat = jemaatMap.get(String(jemaatId));
+      return resolveKkFromJemaat(jemaat);
+    }
+    return null;
+  }
+
+  function getKkKeyFromRow(keluargaId, jemaatId) {
+    const kk = resolveKkFromRow(keluargaId, jemaatId);
+    if (kk?.kode_kk) return kk.kode_kk;
+    if (keluargaId) return String(keluargaId);
+    return null;
+  }
+
+  function getKeluargaIdForInsert(jemaat) {
+    if (!jemaat) return null;
+    if (jemaat.keluarga_id) return jemaat.keluarga_id;
+    if (jemaat.kode_kk && keluargaByKodeMap.has(jemaat.kode_kk)) {
+      return keluargaByKodeMap.get(jemaat.kode_kk).id;
+    }
+    return null;
   }
 
   function setDefaultDates() {
@@ -137,18 +233,21 @@
       return;
     }
 
-    const kk = jemaat.keluarga_id ? keluargaMap.get(jemaat.keluarga_id) : null;
+    const nama = getNamaJemaat(jemaat);
+    const status = getStatusKeluarga(jemaat);
+    const kk = resolveKkFromJemaat(jemaat);
+
     if (kk) {
       infoBoxEl.className = "kk-detect-box";
-      infoBoxEl.textContent = `Terdeteksi Otomatis: ${kk.kode_kk} — Kel. ${kk.nama_kepala_keluarga} (Penyetor: ${jemaat.nama} / ${jemaat.hubungan_keluarga || "Anggota"})`;
+      infoBoxEl.textContent = `Terdeteksi Otomatis: ${kk.kode_kk} — Kel. ${kk.nama_kepala_keluarga} (Penyetor: ${nama} / ${status})`;
     } else {
       infoBoxEl.className = "kk-detect-box warning";
-      infoBoxEl.textContent = `Perhatian: ${jemaat.nama} belum dihubungkan ke Kartu Keluarga di menu Data Jemaat.`;
+      infoBoxEl.textContent = `Perhatian: ${nama} belum dihubungkan ke Kartu Keluarga di menu Data Jemaat.`;
     }
   }
 
-  function renderKkBadgeHtml(keluargaId) {
-    const kk = keluargaId ? keluargaMap.get(keluargaId) : null;
+  function renderKkBadgeHtml(keluargaId, jemaatId) {
+    const kk = resolveKkFromRow(keluargaId, jemaatId);
     if (!kk) {
       return `<span class="sub-info">Tanpa KK</span>`;
     }
@@ -159,24 +258,26 @@
   function renderPenyetorHtml(jemaatId) {
     const jemaat = jemaatId ? jemaatMap.get(String(jemaatId)) : null;
     if (!jemaat) return "-";
-    return `<strong>${escapeHtml(jemaat.nama)}</strong>
-            <span class="sub-info">${escapeHtml(jemaat.hubungan_keluarga || "Anggota")}</span>`;
+    return `<strong>${escapeHtml(getNamaJemaat(jemaat))}</strong>
+            <span class="sub-info">${escapeHtml(getStatusKeluarga(jemaat))}</span>`;
   }
 
   function getNamaJemaatPolos(jemaatId) {
     const jemaat = jemaatId ? jemaatMap.get(String(jemaatId)) : null;
-    return jemaat?.nama || "";
+    return jemaat ? getNamaJemaat(jemaat) : "";
   }
 
   function populateDropdowns() {
     const jemaatOptions = jemaatList
       .map((j) => {
-        const kk = j.keluarga_id ? keluargaMap.get(j.keluarga_id) : null;
+        const nama = getNamaJemaat(j);
+        const status = getStatusKeluarga(j);
+        const kk = resolveKkFromJemaat(j);
         const labelKk = kk
           ? `${kk.kode_kk} - Kel. ${kk.nama_kepala_keluarga}`
           : "Belum ada KK";
-        return `<option value="${escapeHtml(j.id)}">${escapeHtml(j.nama)} (${escapeHtml(
-          j.hubungan_keluarga || "Anggota",
+        return `<option value="${escapeHtml(j.id)}">${escapeHtml(nama)} (${escapeHtml(
+          status,
         )} | ${escapeHtml(labelKk)})</option>`;
       })
       .join("");
@@ -255,7 +356,7 @@
         return `
         <tr>
           <td>${escapeHtml(row.tanggal)}</td>
-          <td>${renderKkBadgeHtml(row.keluarga_id)}</td>
+          <td>${renderKkBadgeHtml(row.keluarga_id, row.jemaat_id)}</td>
           <td>${renderPenyetorHtml(row.jemaat_id)}</td>
           <td>${escapeHtml(NAMA_BULAN[row.bulan] || row.bulan)} ${escapeHtml(row.tahun)}</td>
           <td><strong>${formatRupiah(row.nominal)}</strong></td>
@@ -294,7 +395,7 @@
             return `
             <tr>
               <td>${escapeHtml(row.tanggal)}</td>
-              <td>${renderKkBadgeHtml(row.keluarga_id)}</td>
+              <td>${renderKkBadgeHtml(row.keluarga_id, row.jemaat_id)}</td>
               <td>${renderPenyetorHtml(row.jemaat_id)}</td>
               <td><strong>${formatRupiah(row.nominal)}</strong></td>
               <td>${escapeHtml(row.keterangan || "-")}</td>
@@ -317,10 +418,12 @@
     if (tbodyRekap) {
       const rekapMap = new Map();
       dataPembangunan.forEach((row) => {
-        const key = row.keluarga_id || "NO_KK";
-        const prev = rekapMap.get(key) || { count: 0, total: 0 };
+        const kk = resolveKkFromRow(row.keluarga_id, row.jemaat_id);
+        const key = kk?.kode_kk || row.keluarga_id || "NO_KK";
+        const prev = rekapMap.get(key) || { kk, count: 0, total: 0 };
         prev.count += 1;
         prev.total += Number(row.nominal || 0);
+        if (!prev.kk && kk) prev.kk = kk;
         rekapMap.set(key, prev);
       });
 
@@ -328,9 +431,9 @@
         tbodyRekap.innerHTML =
           '<tr><td colspan="4">Belum ada rekap pembangunan per KK.</td></tr>';
       } else {
-        tbodyRekap.innerHTML = Array.from(rekapMap.entries())
-          .map(([kkId, stat]) => {
-            const kk = kkId !== "NO_KK" ? keluargaMap.get(kkId) : null;
+        tbodyRekap.innerHTML = Array.from(rekapMap.values())
+          .map((stat) => {
+            const kk = stat.kk;
             return `
               <tr>
                 <td>${
@@ -368,7 +471,7 @@
             return `
             <tr>
               <td>${escapeHtml(row.tanggal)}</td>
-              <td>${renderKkBadgeHtml(row.keluarga_id)}</td>
+              <td>${renderKkBadgeHtml(row.keluarga_id, row.jemaat_id)}</td>
               <td>${renderPenyetorHtml(row.jemaat_id)}</td>
               <td>${escapeHtml(row.tahun)}</td>
               <td><strong>${formatRupiah(row.nominal)}</strong></td>
@@ -394,21 +497,28 @@
       const pasanganSudahAda = new Set();
 
       dataTargetJanji.forEach((t) => {
-        pasanganSudahAda.add(`${t.keluarga_id}__${t.tahun}`);
+        const kk = keluargaMap.get(t.keluarga_id);
+        const kkKey = kk?.kode_kk || String(t.keluarga_id);
+        const pairKey = `${kkKey}__${t.tahun}`;
+        pasanganSudahAda.add(pairKey);
         barisProgres.push({
-          keluarga_id: t.keluarga_id,
+          kkKey,
+          kk,
           tahun: t.tahun,
           target: Number(t.nominal_target || 0),
         });
       });
 
       dataJanjiIman.forEach((s) => {
-        if (!s.keluarga_id) return;
-        const key = `${s.keluarga_id}__${s.tahun}`;
-        if (!pasanganSudahAda.has(key)) {
-          pasanganSudahAda.add(key);
+        const kk = resolveKkFromRow(s.keluarga_id, s.jemaat_id);
+        const kkKey = getKkKeyFromRow(s.keluarga_id, s.jemaat_id);
+        if (!kkKey) return;
+        const pairKey = `${kkKey}__${s.tahun}`;
+        if (!pasanganSudahAda.has(pairKey)) {
+          pasanganSudahAda.add(pairKey);
           barisProgres.push({
-            keluarga_id: s.keluarga_id,
+            kkKey,
+            kk,
             tahun: s.tahun,
             target: 0,
           });
@@ -421,11 +531,11 @@
       } else {
         tbodyProgres.innerHTML = barisProgres
           .map((item) => {
-            const kk = keluargaMap.get(item.keluarga_id);
+            const kk = item.kk;
             const totalSetor = dataJanjiIman
               .filter(
                 (s) =>
-                  s.keluarga_id === item.keluarga_id &&
+                  getKkKeyFromRow(s.keluarga_id, s.jemaat_id) === item.kkKey &&
                   Number(s.tahun) === Number(item.tahun),
               )
               .reduce((sum, s) => sum + Number(s.nominal || 0), 0);
@@ -502,10 +612,7 @@
           .from("keluarga")
           .select("id, kode_kk, nama_kepala_keluarga")
           .order("kode_kk"),
-        client
-          .from("jemaat")
-          .select("id, nama, keluarga_id, hubungan_keluarga")
-          .order("nama"),
+        client.from("jemaat").select("*"),
         client
           .from("persepuluhan")
           .select(
@@ -534,9 +641,16 @@
 
     keluargaList = resKk.data || [];
     keluargaMap = new Map(keluargaList.map((k) => [k.id, k]));
+    keluargaByKodeMap = new Map(
+      keluargaList.filter((k) => k.kode_kk).map((k) => [k.kode_kk, k]),
+    );
 
-    jemaatList = resJemaat.data || [];
+    jemaatList = (resJemaat.data || []).sort((a, b) =>
+      getNamaJemaat(a).localeCompare(getNamaJemaat(b), "id"),
+    );
     jemaatMap = new Map(jemaatList.map((j) => [String(j.id), j]));
+
+    buildKodeKkInfoMap();
 
     dataPersepuluhan = resPers.data || [];
     dataPembangunan = resPemb.data || [];
@@ -622,7 +736,7 @@
         const { error: insErr } = await client.from("persepuluhan").insert([
           {
             jemaat_id: jemaat.id,
-            keluarga_id: jemaat.keluarga_id || null,
+            keluarga_id: getKeluargaIdForInsert(jemaat),
             bulan: Number(document.getElementById("persBulanSelect").value),
             tahun: Number(document.getElementById("persTahunInput").value),
             nominal: Number(document.getElementById("persNominalInput").value),
@@ -665,7 +779,7 @@
         const { error: insErr } = await client.from("pembangunan").insert([
           {
             jemaat_id: jemaat.id,
-            keluarga_id: jemaat.keluarga_id || null,
+            keluarga_id: getKeluargaIdForInsert(jemaat),
             nominal: Number(document.getElementById("pembNominalInput").value),
             tanggal: document.getElementById("pembTanggalInput").value,
             keterangan:
@@ -747,7 +861,7 @@
         const { error: insErr } = await client.from("janji_iman").insert([
           {
             jemaat_id: jemaat.id,
-            keluarga_id: jemaat.keluarga_id || null,
+            keluarga_id: getKeluargaIdForInsert(jemaat),
             tahun: Number(document.getElementById("janjiTahunInput").value),
             nominal: Number(document.getElementById("janjiNominalInput").value),
             tanggal: document.getElementById("janjiTanggalInput").value,
