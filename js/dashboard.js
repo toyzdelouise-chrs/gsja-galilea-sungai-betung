@@ -65,11 +65,11 @@
       );
     }
 
-    if (stat.targetJanjiTahunIni > 0) {
+    if (stat.totalJanjiIman > 0) {
       baris.push(
-        `• Capaian Janji Iman ${stat.tahunIni}: terkumpul ${formatRupiah(
-          stat.setorJanjiTahunIni,
-        )} dari target ${formatRupiah(stat.targetJanjiTahunIni)} (${stat.persenJanji}%).`,
+        `• Persembahan sukarela Janji Iman terkumpul ${formatRupiah(
+          stat.totalJanjiIman,
+        )} (${stat.jumlahSetoranJanji} setoran tercatat).`,
       );
     }
 
@@ -87,24 +87,21 @@
   async function muatRingkasanDashboard(client) {
     const tahunIni = new Date().getFullYear();
 
-    const [resKk, resJemaat, resPers, resPemb, resTarget, resJanji, resKas] =
+    const [resKk, resJemaat, resPers, resPemb, resJanji, resKas] =
       await Promise.all([
         client.from("keluarga").select("id, kode_kk, nama_kepala_keluarga"),
-        client.from("jemaat").select("id, nama, keluarga_id"),
+        client.from("jemaat").select("*"),
         client
           .from("persepuluhan")
-          .select("id, keluarga_id, bulan, tahun, nominal, tanggal, keterangan")
+          .select("*")
           .order("tanggal", { ascending: false }),
         client
           .from("pembangunan")
-          .select("id, keluarga_id, nominal, tanggal, keterangan")
+          .select("*")
           .order("tanggal", { ascending: false }),
         client
-          .from("janji_iman_target")
-          .select("id, keluarga_id, tahun, nominal_target"),
-        client
           .from("janji_iman")
-          .select("id, keluarga_id, tahun, nominal, tanggal, keterangan")
+          .select("*")
           .order("tanggal", { ascending: false }),
         client
           .from("kas_umum")
@@ -112,13 +109,113 @@
           .order("tanggal", { ascending: false }),
       ]);
 
-    const keluargaList = resKk.data || [];
-    const keluargaMap = new Map(keluargaList.map((k) => [k.id, k]));
+    const keluargaLamaList = resKk.data || [];
+    const keluargaLamaMap = new Map(keluargaLamaList.map((k) => [k.id, k]));
     const jemaatList = resJemaat.data || [];
+
+    // Kelompokkan Kartu Keluarga berdasarkan kode_kk unik di tabel jemaat
+    const kkByKodeMap = new Map();
+    const jemaatByIdMap = new Map();
+
+    jemaatList.forEach((j) => {
+      jemaatByIdMap.set(j.id, j);
+
+      const kode = String(j.kode_kk || "").trim();
+      if (!kode) return;
+
+      const namaOrang = String(j.nama_lengkap || j.nama || "").trim();
+      const status = String(j.status_keluarga || "")
+        .trim()
+        .toLowerCase();
+      const isKepala = status.includes("kepala");
+
+      if (!kkByKodeMap.has(kode)) {
+        kkByKodeMap.set(kode, {
+          kode_kk: kode,
+          nama_kepala_keluarga: isKepala
+            ? namaOrang
+            : String(
+                j.nama_kepala_keluarga || namaOrang || "Tanpa Nama",
+              ).trim(),
+          sektor: j.sektor || "",
+          isKepalaFound: isKepala,
+        });
+      } else if (isKepala) {
+        const existing = kkByKodeMap.get(kode);
+        existing.nama_kepala_keluarga =
+          namaOrang || existing.nama_kepala_keluarga;
+        existing.isKepalaFound = true;
+        if (j.sektor) existing.sektor = j.sektor;
+      }
+    });
+
+    const totalKk = kkByKodeMap.size;
+
+    function resolveLabelKk(row) {
+      // 1. Cek langsung dari kode_kk di baris transaksi
+      const kodeLangsung = String(row.kode_kk || "").trim();
+      if (kodeLangsung) {
+        const kk = kkByKodeMap.get(kodeLangsung);
+        return {
+          label: kk
+            ? `${kk.kode_kk} — Kel. ${kk.nama_kepala_keluarga}`
+            : kodeLangsung,
+          isKk: true,
+        };
+      }
+
+      // 2. Cek dari jemaat_id (jika transaksi terhubung ke id jemaat)
+      if (row.jemaat_id && jemaatByIdMap.has(row.jemaat_id)) {
+        const j = jemaatByIdMap.get(row.jemaat_id);
+        const kode = String(j.kode_kk || "").trim();
+        if (kode && kkByKodeMap.has(kode)) {
+          const kk = kkByKodeMap.get(kode);
+          return {
+            label: `${kk.kode_kk} — Kel. ${kk.nama_kepala_keluarga}`,
+            isKk: true,
+          };
+        }
+        return {
+          label: j.nama_lengkap || j.nama || "Jemaat",
+          isKk: false,
+        };
+      }
+
+      // 3. Fallback ke keluarga_id (tabel keluarga lama atau id jemaat)
+      if (row.keluarga_id) {
+        const kkLama = keluargaLamaMap.get(row.keluarga_id);
+        if (kkLama) {
+          return {
+            label: `${kkLama.kode_kk} — Kel. ${kkLama.nama_kepala_keluarga}`,
+            isKk: true,
+          };
+        }
+        const jFallback = jemaatByIdMap.get(row.keluarga_id);
+        if (jFallback) {
+          const kode = String(jFallback.kode_kk || "").trim();
+          const kk = kode ? kkByKodeMap.get(kode) : null;
+          return {
+            label: kk
+              ? `${kk.kode_kk} — Kel. ${kk.nama_kepala_keluarga}`
+              : jFallback.nama_lengkap || jFallback.nama || "Tanpa KK",
+            isKk: Boolean(kk),
+          };
+        }
+      }
+
+      // 4. Fallback nama pemberi teks bebas (jika ada)
+      const namaBebas = String(
+        row.nama_jemaat || row.nama_pemberi || row.nama_kk || "",
+      ).trim();
+      if (namaBebas) {
+        return { label: namaBebas, isKk: false };
+      }
+
+      return { label: "Tanpa KK", isKk: false };
+    }
 
     const dataPers = resPers.data || [];
     const dataPemb = resPemb.data || [];
-    const dataTarget = resTarget.data || [];
     const dataJanji = resJanji.data || [];
     const dataKas = resKas.data || [];
 
@@ -154,27 +251,19 @@
           ? 100
           : 0;
 
-    const targetJanjiTahunIni = dataTarget
-      .filter((t) => Number(t.tahun) === tahunIni)
-      .reduce((s, t) => s + Number(t.nominal_target || 0), 0);
     const setorJanjiTahunIni = dataJanji
       .filter((j) => Number(j.tahun) === tahunIni)
       .reduce((s, j) => s + Number(j.nominal || 0), 0);
-    const persenJanji =
-      targetJanjiTahunIni > 0
-        ? Math.round((setorJanjiTahunIni / targetJanjiTahunIni) * 100)
-        : 0;
 
     ringkasanKeuanganTerakhir = {
       tahunIni,
       totalJemaat: jemaatList.length,
-      totalKk: keluargaList.length,
+      totalKk,
       totalPersepuluhan,
       totalPembangunan,
       totalJanjiIman,
-      targetJanjiTahunIni,
       setorJanjiTahunIni,
-      persenJanji,
+      jumlahSetoranJanji: dataJanji.length,
       pemasukanKas,
       pengeluaranKas,
       saldoKas,
@@ -183,27 +272,33 @@
     };
 
     // Isi Kartu Ringkasan Utama
-    document.getElementById("cardTotalJemaat").textContent = String(
-      jemaatList.length,
-    );
-    document.getElementById("cardTotalKk").textContent =
-      `${keluargaList.length} Kartu Keluarga`;
-    document.getElementById("cardTotalDana").textContent =
-      formatRupiah(totalDanaKeseluruhan);
-    document.getElementById("cardSaldoKas").textContent =
-      formatRupiah(saldoKas);
-    document.getElementById("cardRasioPersen").textContent =
-      `${rasioBelanjaPersen}%`;
+    const cardTotalJemaat = document.getElementById("cardTotalJemaat");
+    const cardTotalKk = document.getElementById("cardTotalKk");
+    const cardTotalDana = document.getElementById("cardTotalDana");
+    const cardSaldoKas = document.getElementById("cardSaldoKas");
+    const cardRasioPersen = document.getElementById("cardRasioPersen");
+
+    if (cardTotalJemaat)
+      cardTotalJemaat.textContent = String(jemaatList.length);
+    if (cardTotalKk) cardTotalKk.textContent = `${totalKk} Kartu Keluarga`;
+    if (cardTotalDana)
+      cardTotalDana.textContent = formatRupiah(totalDanaKeseluruhan);
+    if (cardSaldoKas) cardSaldoKas.textContent = formatRupiah(saldoKas);
+    if (cardRasioPersen) cardRasioPersen.textContent = `${rasioBelanjaPersen}%`;
 
     // Isi Visual Bar Rasio Kas
     const ratioBarFill = document.getElementById("ratioBarFill");
     const badgeKesehatanKas = document.getElementById("badgeKesehatanKas");
     const cardRasioKet = document.getElementById("cardRasioKet");
 
-    document.getElementById("textPemasukanKas").textContent =
-      formatRupiah(pemasukanKas);
-    document.getElementById("textPengeluaranKas").textContent =
-      formatRupiah(pengeluaranKas);
+    const textPemasukanKas = document.getElementById("textPemasukanKas");
+    const textPengeluaranKas = document.getElementById("textPengeluaranKas");
+    const textSisaKasInfo = document.getElementById("textSisaKasInfo");
+
+    if (textPemasukanKas)
+      textPemasukanKas.textContent = formatRupiah(pemasukanKas);
+    if (textPengeluaranKas)
+      textPengeluaranKas.textContent = formatRupiah(pengeluaranKas);
 
     if (ratioBarFill) {
       ratioBarFill.style.width = `${Math.min(100, rasioBelanjaPersen)}%`;
@@ -217,70 +312,90 @@
     }
 
     if (pemasukanKas === 0 && pengeluaranKas === 0) {
-      badgeKesehatanKas.className = "badge-status";
-      badgeKesehatanKas.textContent = "Belum Ada Transaksi";
-      cardRasioKet.textContent = "Belum ada transaksi kas";
-      document.getElementById("textSisaKasInfo").textContent =
-        "Input kolekte dan pengeluaran operasional di menu Keuangan untuk melihat rasio.";
+      if (badgeKesehatanKas) {
+        badgeKesehatanKas.className = "badge-status";
+        badgeKesehatanKas.textContent = "Belum Ada Transaksi";
+      }
+      if (cardRasioKet) cardRasioKet.textContent = "Belum ada transaksi kas";
+      if (textSisaKasInfo) {
+        textSisaKasInfo.textContent =
+          "Input kolekte dan pengeluaran operasional di menu Keuangan untuk melihat rasio.";
+      }
     } else if (rasioBelanjaPersen <= 70) {
-      badgeKesehatanKas.className = "badge-status";
-      badgeKesehatanKas.textContent = "Kas Sehat";
-      cardRasioKet.textContent = "Belanja terkendali (< 70%)";
-      document.getElementById("textSisaKasInfo").textContent =
-        `Sisa kas operasional saat ini ${formatRupiah(
+      if (badgeKesehatanKas) {
+        badgeKesehatanKas.className = "badge-status";
+        badgeKesehatanKas.textContent = "Kas Sehat";
+      }
+      if (cardRasioKet) cardRasioKet.textContent = "Belanja terkendali (< 70%)";
+      if (textSisaKasInfo) {
+        textSisaKasInfo.textContent = `Sisa kas operasional saat ini ${formatRupiah(
           saldoKas,
         )} (${100 - rasioBelanjaPersen}% dari pemasukan kas masih tersedia).`;
+      }
     } else if (rasioBelanjaPersen <= 90) {
-      badgeKesehatanKas.className = "badge-status waspada";
-      badgeKesehatanKas.textContent = "Waspada";
-      cardRasioKet.textContent = "Belanja mendekati batas";
-      document.getElementById("textSisaKasInfo").textContent =
-        `Pengeluaran sudah memakai ${rasioBelanjaPersen}% pemasukan kas umum. Sisa dana operasional ${formatRupiah(
+      if (badgeKesehatanKas) {
+        badgeKesehatanKas.className = "badge-status waspada";
+        badgeKesehatanKas.textContent = "Waspada";
+      }
+      if (cardRasioKet) cardRasioKet.textContent = "Belanja mendekati batas";
+      if (textSisaKasInfo) {
+        textSisaKasInfo.textContent = `Pengeluaran sudah memakai ${rasioBelanjaPersen}% pemasukan kas umum. Sisa dana operasional ${formatRupiah(
           saldoKas,
         )}.`;
+      }
     } else {
-      badgeKesehatanKas.className = "badge-status tinggi";
-      badgeKesehatanKas.textContent = "Pengeluaran Tinggi";
-      cardRasioKet.textContent = "Belanja > 90% pemasukan";
-      document.getElementById("textSisaKasInfo").textContent =
-        `Pengeluaran sudah mencapai ${rasioBelanjaPersen}% dari pemasukan kas umum. Perlu evaluasi pos kebutuhan gereja.`;
+      if (badgeKesehatanKas) {
+        badgeKesehatanKas.className = "badge-status tinggi";
+        badgeKesehatanKas.textContent = "Pengeluaran Tinggi";
+      }
+      if (cardRasioKet) cardRasioKet.textContent = "Belanja > 90% pemasukan";
+      if (textSisaKasInfo) {
+        textSisaKasInfo.textContent = `Pengeluaran sudah mencapai ${rasioBelanjaPersen}% dari pemasukan kas umum. Perlu evaluasi pos kebutuhan gereja.`;
+      }
     }
 
     // Isi Rincian 4 Pos Dana
-    document.getElementById("posPersepuluhan").textContent =
-      formatRupiah(totalPersepuluhan);
-    document.getElementById("subPersepuluhan").textContent =
-      `${dataPers.length} setoran tercatat`;
+    const posPersepuluhan = document.getElementById("posPersepuluhan");
+    const subPersepuluhan = document.getElementById("subPersepuluhan");
+    const posPembangunan = document.getElementById("posPembangunan");
+    const subPembangunan = document.getElementById("subPembangunan");
+    const posJanjiIman = document.getElementById("posJanjiIman");
+    const subJanjiIman = document.getElementById("subJanjiIman");
+    const posKasUmum = document.getElementById("posKasUmum");
+    const subKasUmum = document.getElementById("subKasUmum");
 
-    document.getElementById("posPembangunan").textContent =
-      formatRupiah(totalPembangunan);
-    document.getElementById("subPembangunan").textContent =
-      `${dataPemb.length} setoran tercatat`;
+    if (posPersepuluhan)
+      posPersepuluhan.textContent = formatRupiah(totalPersepuluhan);
+    if (subPersepuluhan)
+      subPersepuluhan.textContent = `${dataPers.length} setoran tercatat`;
 
-    document.getElementById("posJanjiIman").textContent =
-      formatRupiah(totalJanjiIman);
-    document.getElementById("subJanjiIman").textContent =
-      targetJanjiTahunIni > 0
-        ? `Target ${tahunIni}: ${formatRupiah(targetJanjiTahunIni)} (${persenJanji}%)`
-        : `${dataJanji.length} setoran tercatat`;
+    if (posPembangunan)
+      posPembangunan.textContent = formatRupiah(totalPembangunan);
+    if (subPembangunan)
+      subPembangunan.textContent = `${dataPemb.length} setoran tercatat`;
 
-    document.getElementById("posKasUmum").textContent = formatRupiah(saldoKas);
-    document.getElementById("subKasUmum").textContent = `Masuk ${formatRupiah(
-      pemasukanKas,
-    )} | Keluar ${formatRupiah(pengeluaranKas)}`;
+    if (posJanjiIman) posJanjiIman.textContent = formatRupiah(totalJanjiIman);
+    if (subJanjiIman) {
+      subJanjiIman.textContent = `${dataJanji.length} setoran sukarela tercatat`;
+    }
+
+    if (posKasUmum) posKasUmum.textContent = formatRupiah(saldoKas);
+    if (subKasUmum) {
+      subKasUmum.textContent = `Masuk ${formatRupiah(
+        pemasukanKas,
+      )} | Keluar ${formatRupiah(pengeluaranKas)}`;
+    }
 
     // Gabungkan Aktivitas Terbaru dari 4 Pos
     const gabungan = [];
 
     dataPers.forEach((r) => {
-      const kk = r.keluarga_id ? keluargaMap.get(r.keluarga_id) : null;
+      const info = resolveLabelKk(r);
       gabungan.push({
         tanggal: r.tanggal,
         pos: "Persepuluhan",
-        label: kk
-          ? `${kk.kode_kk} — Kel. ${kk.nama_kepala_keluarga}`
-          : "Tanpa KK",
-        isKk: Boolean(kk),
+        label: info.label,
+        isKk: info.isKk,
         keterangan: r.keterangan || `Bulan ${r.bulan}/${r.tahun}`,
         nominal: Number(r.nominal || 0),
         isKeluar: false,
@@ -288,14 +403,12 @@
     });
 
     dataPemb.forEach((r) => {
-      const kk = r.keluarga_id ? keluargaMap.get(r.keluarga_id) : null;
+      const info = resolveLabelKk(r);
       gabungan.push({
         tanggal: r.tanggal,
         pos: "Pembangunan",
-        label: kk
-          ? `${kk.kode_kk} — Kel. ${kk.nama_kepala_keluarga}`
-          : "Tanpa KK",
-        isKk: Boolean(kk),
+        label: info.label,
+        isKk: info.isKk,
         keterangan: r.keterangan || "Dana pembangunan",
         nominal: Number(r.nominal || 0),
         isKeluar: false,
@@ -303,15 +416,13 @@
     });
 
     dataJanji.forEach((r) => {
-      const kk = r.keluarga_id ? keluargaMap.get(r.keluarga_id) : null;
+      const info = resolveLabelKk(r);
       gabungan.push({
         tanggal: r.tanggal,
         pos: "Janji Iman",
-        label: kk
-          ? `${kk.kode_kk} — Kel. ${kk.nama_kepala_keluarga}`
-          : "Tanpa KK",
-        isKk: Boolean(kk),
-        keterangan: r.keterangan || `Janji Iman ${r.tahun}`,
+        label: info.label,
+        isKk: info.isKk,
+        keterangan: r.keterangan || `Janji Iman ${r.tahun || tahunIni}`,
         nominal: Number(r.nominal || 0),
         isKeluar: false,
       });
