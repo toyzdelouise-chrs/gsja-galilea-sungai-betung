@@ -27,6 +27,7 @@
         margin-bottom: 0.35rem;
       }
       .keu-card-value {
+        display: block;
         font-size: 1.25rem;
         font-weight: 700;
         color: #0f172a;
@@ -120,12 +121,6 @@
         font-size: 0.8rem;
         color: #64748b;
         margin-top: 0.2rem;
-      }
-      .split-forms {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-        gap: 1.25rem;
-        margin-bottom: 1.5rem;
       }
       .page-header {
         display: flex;
@@ -247,20 +242,24 @@
         <!-- RINGKASAN SALDO TIAP POS -->
         <div class="keu-summary-grid">
           <div class="keu-card">
-            <span class="keu-card-label">Total Persepuluhan</span>
+            <span class="keu-card-label">Saldo Persepuluhan</span>
             <span class="keu-card-value" id="totalPersepuluhanCard">Rp 0</span>
+            <span class="sub-info" id="subPersepuluhanCard">Memuat...</span>
           </div>
           <div class="keu-card">
             <span class="keu-card-label">Saldo Dana Pembangunan</span>
             <span class="keu-card-value" id="totalPembangunanCard">Rp 0</span>
+            <span class="sub-info" id="subPembangunanCard">Memuat...</span>
           </div>
           <div class="keu-card">
-            <span class="keu-card-label">Realisasi Janji Iman</span>
+            <span class="keu-card-label">Saldo Janji Iman</span>
             <span class="keu-card-value" id="totalJanjiImanCard">Rp 0</span>
+            <span class="sub-info" id="subJanjiImanCard">Memuat...</span>
           </div>
           <div class="keu-card">
             <span class="keu-card-label">Saldo Kas Umum</span>
             <span class="keu-card-value" id="saldoKasUmumCard">Rp 0</span>
+            <span class="sub-info" id="subKasUmumCard">Memuat...</span>
           </div>
         </div>
 
@@ -284,16 +283,21 @@
           </button>
         </div>
 
-        <!-- TAB 1: PERSEPULUHAN -->
+        <!-- TAB 1: PERSEPULUHAN (MASUK & KELUAR) -->
         <div id="tabPersepuluhan" class="tab-panel active">
           <section>
-            <h2>Input Persepuluhan Keluarga</h2>
+            <h2>Input Transaksi Persepuluhan</h2>
             <form id="formPersepuluhan">
               <div class="keu-grid-2">
                 <div>
-                  <label for="persJemaatSelect">Nama Penyetor (Jemaat)</label>
-                  <select id="persJemaatSelect" class="keu-select" required>
-                    <option value="">-- Pilih Nama Penyetor --</option>
+                  <label for="persJenisSelect">Jenis Transaksi</label>
+                  <select id="persJenisSelect" class="keu-select" required>
+                    <option value="Pemasukan">
+                      Pemasukan (Setoran Jemaat)
+                    </option>
+                    <option value="Pengeluaran">
+                      Pengeluaran (Penyaluran / Penarikan)
+                    </option>
                   </select>
                 </div>
                 <div>
@@ -310,8 +314,18 @@
                 </div>
               </div>
 
-              <div id="persKkInfo" class="kk-detect-box warning">
-                Pilih nama penyetor untuk mendeteksi kode KK secara otomatis.
+              <!-- Muncul otomatis saat Pemasukan, disembunyikan saat Pengeluaran -->
+              <div id="persPenyetorWrap">
+                <div>
+                  <label for="persJemaatSelect">Nama Penyetor (Jemaat)</label>
+                  <select id="persJemaatSelect" class="keu-select" required>
+                    <option value="">-- Pilih Nama Penyetor --</option>
+                  </select>
+                </div>
+
+                <div id="persKkInfo" class="kk-detect-box warning">
+                  Pilih nama penyetor untuk mendeteksi kode KK secara otomatis.
+                </div>
               </div>
 
               <div class="keu-grid-2">
@@ -344,7 +358,9 @@
                   />
                 </div>
                 <div>
-                  <label for="persTanggalInput">Tanggal Setor</label>
+                  <label for="persTanggalInput" id="persTanggalLabel">
+                    Tanggal Setor
+                  </label>
                   <input
                     type="date"
                     id="persTanggalInput"
@@ -355,7 +371,9 @@
               </div>
 
               <div>
-                <label for="persKetInput">Keterangan (Opsional)</label>
+                <label for="persKetInput" id="persKetLabel">
+                  Keterangan (Opsional)
+                </label>
                 <input
                   type="text"
                   id="persKetInput"
@@ -372,12 +390,13 @@
           </section>
 
           <section>
-            <h2>Riwayat Setoran Persepuluhan</h2>
+            <h2>Riwayat Transaksi Persepuluhan</h2>
             <div class="table-wrapper">
               <table>
                 <thead>
                   <tr>
                     <th>Tanggal</th>
+                    <th>Jenis</th>
                     <th>Kode KK & Keluarga</th>
                     <th>Disetor Oleh</th>
                     <th>Periode</th>
@@ -388,7 +407,7 @@
                 </thead>
                 <tbody id="tbodyPersepuluhan">
                   <tr>
-                    <td colspan="7">Memuat data persepuluhan...</td>
+                    <td colspan="8">Memuat data persepuluhan...</td>
                   </tr>
                 </tbody>
               </table>
@@ -519,55 +538,39 @@
           </section>
         </div>
 
-        <!-- TAB 3: JANJI IMAN -->
+        <!-- TAB 3: JANJI IMAN (SUKARELA - MASUK & KELUAR) -->
         <div id="tabJanjiIman" class="tab-panel">
-          <div class="split-forms">
-            <section>
-              <h2>A. Atur Target Janji Iman per KK</h2>
-              <form id="formTargetJanji">
+          <section>
+            <h2>Input Transaksi Janji Iman (Sukarela)</h2>
+            <form id="formSetorJanji">
+              <div class="keu-grid-2">
                 <div>
-                  <label for="targetKkSelect">Pilih Kartu Keluarga</label>
-                  <select id="targetKkSelect" class="keu-select" required>
-                    <option value="">-- Pilih Kartu Keluarga --</option>
+                  <label for="janjiJenisSelect">Jenis Transaksi</label>
+                  <select id="janjiJenisSelect" class="keu-select" required>
+                    <option value="Pemasukan">
+                      Pemasukan (Persembahan Sukarela)
+                    </option>
+                    <option value="Pengeluaran">
+                      Pengeluaran (Penyaluran / Penarikan)
+                    </option>
                   </select>
                 </div>
-
-                <div class="keu-grid-2">
-                  <div>
-                    <label for="targetTahunInput">Tahun</label>
-                    <input
-                      type="number"
-                      id="targetTahunInput"
-                      class="keu-input"
-                      min="2020"
-                      max="2100"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label for="targetNominalInput">Target Komitmen (Rp)</label>
-                    <input
-                      type="number"
-                      id="targetNominalInput"
-                      class="keu-input"
-                      min="0"
-                      step="any"
-                      placeholder="Contoh: 6000000"
-                      required
-                    />
-                  </div>
+                <div>
+                  <label for="janjiNominalInput">Nominal (Rp)</label>
+                  <input
+                    type="number"
+                    id="janjiNominalInput"
+                    class="keu-input"
+                    min="1000"
+                    step="any"
+                    placeholder="Contoh: 500000"
+                    required
+                  />
                 </div>
+              </div>
 
-                <button type="submit" id="btnSimpanTarget">
-                  Simpan / Perbarui Target
-                </button>
-              </form>
-              <p id="msgTargetJanji" role="alert"></p>
-            </section>
-
-            <section>
-              <h2>B. Input Cicilan / Setoran Janji Iman</h2>
-              <form id="formSetorJanji">
+              <!-- Muncul otomatis saat Pemasukan, disembunyikan saat Pengeluaran -->
+              <div id="janjiPenyetorWrap">
                 <div>
                   <label for="janjiJemaatSelect">Nama Penyetor (Jemaat)</label>
                   <select id="janjiJemaatSelect" class="keu-select" required>
@@ -578,80 +581,67 @@
                 <div id="janjiKkInfo" class="kk-detect-box warning">
                   Pilih nama penyetor untuk mendeteksi kode KK secara otomatis.
                 </div>
+              </div>
 
-                <div class="keu-grid-2">
-                  <div>
-                    <label for="janjiTahunInput">Untuk Tahun</label>
-                    <input
-                      type="number"
-                      id="janjiTahunInput"
-                      class="keu-input"
-                      min="2020"
-                      max="2100"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label for="janjiNominalInput">Nominal Setor (Rp)</label>
-                    <input
-                      type="number"
-                      id="janjiNominalInput"
-                      class="keu-input"
-                      min="1000"
-                      step="any"
-                      placeholder="Contoh: 500000"
-                      required
-                    />
-                  </div>
+              <div class="keu-grid-2">
+                <div>
+                  <label for="janjiTahunInput">Tahun</label>
+                  <input
+                    type="number"
+                    id="janjiTahunInput"
+                    class="keu-input"
+                    min="2020"
+                    max="2100"
+                    required
+                  />
                 </div>
-
-                <div class="keu-grid-2">
-                  <div>
-                    <label for="janjiTanggalInput">Tanggal Setor</label>
-                    <input
-                      type="date"
-                      id="janjiTanggalInput"
-                      class="keu-input"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label for="janjiKetInput">Keterangan</label>
-                    <input
-                      type="text"
-                      id="janjiKetInput"
-                      class="keu-input"
-                      placeholder="Contoh: Cicilan ke-1"
-                    />
-                  </div>
+                <div>
+                  <label for="janjiTanggalInput" id="janjiTanggalLabel">
+                    Tanggal Setor
+                  </label>
+                  <input
+                    type="date"
+                    id="janjiTanggalInput"
+                    class="keu-input"
+                    required
+                  />
                 </div>
+              </div>
 
-                <button type="submit" id="btnSimpanJanji">
-                  Simpan Setoran Janji Iman
-                </button>
-              </form>
-              <p id="msgSetorJanji" role="alert"></p>
-            </section>
-          </div>
+              <div>
+                <label for="janjiKetInput" id="janjiKetLabel">
+                  Keterangan (Opsional)
+                </label>
+                <input
+                  type="text"
+                  id="janjiKetInput"
+                  class="keu-input"
+                  placeholder="Contoh: Persembahan Janji Iman bulan ini"
+                />
+              </div>
+
+              <button type="submit" id="btnSimpanJanji">
+                Simpan Janji Iman
+              </button>
+            </form>
+            <p id="msgSetorJanji" role="alert"></p>
+          </section>
 
           <section>
-            <h2>Progres Komitmen Janji Iman per KK</h2>
+            <h2>Rekap Persembahan Janji Iman</h2>
             <div class="table-wrapper">
               <table>
                 <thead>
                   <tr>
-                    <th>Kode KK</th>
-                    <th>Kepala Keluarga</th>
-                    <th>Tahun</th>
-                    <th>Target Komitmen</th>
-                    <th>Sudah Disetor</th>
-                    <th>Sisa Target</th>
-                    <th>Status</th>
+                    <th>Jemaat</th>
+                    <th>Total Terkumpul</th>
+                    <th>Frekuensi</th>
+                    <th>Terakhir Memberi</th>
                   </tr>
                 </thead>
-                <tbody id="tbodyProgresJanji">
+                <tbody id="tbodyRekapJanji">
                   <tr>
-                    <td colspan="7">Memuat progres janji iman...</td>
+                    <td colspan="4">Memuat rekap janji iman...</td>
                   </tr>
                 </tbody>
               </table>
@@ -659,12 +649,13 @@
           </section>
 
           <section>
-            <h2>Riwayat Setoran Janji Iman</h2>
+            <h2>Riwayat Transaksi Janji Iman</h2>
             <div class="table-wrapper">
               <table>
                 <thead>
                   <tr>
                     <th>Tanggal</th>
+                    <th>Jenis</th>
                     <th>Kode KK & Keluarga</th>
                     <th>Disetor Oleh</th>
                     <th>Tahun</th>
@@ -675,7 +666,7 @@
                 </thead>
                 <tbody id="tbodyRiwayatJanji">
                   <tr>
-                    <td colspan="7">Memuat riwayat janji iman...</td>
+                    <td colspan="8">Memuat riwayat janji iman...</td>
                   </tr>
                 </tbody>
               </table>

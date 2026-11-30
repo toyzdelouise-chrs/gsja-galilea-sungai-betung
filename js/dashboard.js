@@ -67,13 +67,17 @@
   function hitungRingkasanPos(rows) {
     let masuk = 0;
     let keluar = 0;
+    let jumlahMasuk = 0;
+    let jumlahKeluar = 0;
 
     rows.forEach((row) => {
       const nominal = parseNominal(row.nominal);
       if (isPengeluaran(row)) {
         keluar += nominal;
+        jumlahKeluar += 1;
       } else {
         masuk += nominal;
+        jumlahMasuk += 1;
       }
     });
 
@@ -82,6 +86,8 @@
       keluar,
       saldo: masuk - keluar,
       jumlah: rows.length,
+      jumlahMasuk,
+      jumlahKeluar,
     };
   }
 
@@ -119,20 +125,24 @@
       );
     }
 
-    if (stat.totalJanjiIman > 0) {
-      baris.push(
-        `• Persembahan sukarela Janji Iman terkumpul ${formatRupiah(
-          stat.totalJanjiIman,
-        )} (${stat.jumlahSetoranJanji} setoran tercatat).`,
-      );
+    if (stat.masukJanjiIman > 0 || stat.keluarJanjiIman > 0) {
+      const detailJanji =
+        stat.keluarJanjiIman > 0
+          ? `saldo ${formatRupiah(stat.totalJanjiIman)} (Masuk ${formatRupiah(
+              stat.masukJanjiIman,
+            )} | Keluar ${formatRupiah(stat.keluarJanjiIman)})`
+          : `terkumpul ${formatRupiah(stat.totalJanjiIman)} (${
+              stat.jumlahSetoranJanji
+            } setoran tercatat)`;
+      baris.push(`• Persembahan sukarela Janji Iman ${detailJanji}.`);
     }
 
     baris.push(
-      `• Dana khusus terpisah (Persepuluhan ${formatRupiah(
+      `• Saldo dana khusus terpisah (Persepuluhan ${formatRupiah(
         stat.totalPersepuluhan,
       )} & Pembangunan ${formatRupiah(
         stat.totalPembangunan,
-      )}) aman terjaga sesuai peruntukannya.`,
+      )}) terjaga sesuai peruntukannya.`,
     );
 
     return baris.join("\n");
@@ -326,26 +336,26 @@
             ? 100
             : 0;
 
-      const setorJanjiTahunIni = dataJanji
+      const setoranJanjiOnly = dataJanji.filter((j) => !isPengeluaran(j));
+      const setorJanjiTahunIni = setoranJanjiOnly
         .filter((j) => ambilTahunRow(j) === tahunIni)
-        .reduce(
-          (s, j) =>
-            s +
-            (isPengeluaran(j)
-              ? -parseNominal(j.nominal)
-              : parseNominal(j.nominal)),
-          0,
-        );
+        .reduce((s, j) => s + parseNominal(j.nominal), 0);
 
       ringkasanKeuanganTerakhir = {
         tahunIni,
         totalJemaat: jemaatList.length,
         totalKk,
         totalPersepuluhan,
+        masukPersepuluhan: ringkasanPers.masuk,
+        keluarPersepuluhan: ringkasanPers.keluar,
         totalPembangunan,
+        masukPembangunan: ringkasanPemb.masuk,
+        keluarPembangunan: ringkasanPemb.keluar,
         totalJanjiIman,
+        masukJanjiIman: ringkasanJanji.masuk,
+        keluarJanjiIman: ringkasanJanji.keluar,
         setorJanjiTahunIni,
-        jumlahSetoranJanji: dataJanji.length,
+        jumlahSetoranJanji: ringkasanJanji.jumlahMasuk,
         pemasukanKas,
         pengeluaranKas,
         saldoKas,
@@ -454,7 +464,7 @@
         subPersepuluhan.textContent =
           ringkasanPers.keluar > 0
             ? `Masuk ${formatRupiah(ringkasanPers.masuk)} | Keluar ${formatRupiah(ringkasanPers.keluar)}`
-            : `${dataPers.length} setoran tercatat`;
+            : `${ringkasanPers.jumlahMasuk} setoran tercatat`;
       }
 
       if (posPembangunan)
@@ -463,12 +473,15 @@
         subPembangunan.textContent =
           ringkasanPemb.keluar > 0
             ? `Masuk ${formatRupiah(ringkasanPemb.masuk)} | Keluar ${formatRupiah(ringkasanPemb.keluar)}`
-            : `${dataPemb.length} setoran tercatat`;
+            : `${ringkasanPemb.jumlahMasuk} setoran tercatat`;
       }
 
       if (posJanjiIman) posJanjiIman.textContent = formatRupiah(totalJanjiIman);
       if (subJanjiIman) {
-        subJanjiIman.textContent = `${dataJanji.length} setoran sukarela tercatat`;
+        subJanjiIman.textContent =
+          ringkasanJanji.keluar > 0
+            ? `Masuk ${formatRupiah(ringkasanJanji.masuk)} | Keluar ${formatRupiah(ringkasanJanji.keluar)}`
+            : `${ringkasanJanji.jumlahMasuk} setoran sukarela tercatat`;
       }
 
       if (posKasUmum) posKasUmum.textContent = formatRupiah(saldoKas);
@@ -483,48 +496,67 @@
 
       dataPers.forEach((r) => {
         const info = resolveLabelKk(r);
+        const keluar = isPengeluaran(r);
+        const tanpaKkKeluar = keluar && !info.isKk && info.label === "Tanpa KK";
         gabungan.push({
           tanggal: r.tanggal || "",
           createdAt: r.created_at || "",
-          pos: "Persepuluhan",
-          label: info.label,
-          isKk: info.isKk,
+          pos: keluar ? "Persepuluhan (Keluar)" : "Persepuluhan",
+          label: tanpaKkKeluar
+            ? r.kategori || "Pengeluaran Persepuluhan"
+            : info.label,
+          isKk: tanpaKkKeluar ? false : info.isKk,
           keterangan:
             r.keterangan ||
             (r.bulan && r.tahun
               ? `Bulan ${r.bulan}/${r.tahun}`
-              : "Persepuluhan"),
+              : keluar
+                ? "Pengeluaran persepuluhan"
+                : "Persepuluhan"),
           nominal: parseNominal(r.nominal),
-          isKeluar: isPengeluaran(r),
+          isKeluar: keluar,
         });
       });
 
       dataPemb.forEach((r) => {
         const info = resolveLabelKk(r);
+        const keluar = isPengeluaran(r);
+        const tanpaKkKeluar = keluar && !info.isKk && info.label === "Tanpa KK";
         gabungan.push({
           tanggal: r.tanggal || "",
           createdAt: r.created_at || "",
-          pos: "Pembangunan",
-          label: info.label,
-          isKk: info.isKk,
-          keterangan: r.keterangan || "Dana pembangunan",
+          pos: keluar ? "Pembangunan (Keluar)" : "Pembangunan",
+          label: tanpaKkKeluar
+            ? r.kategori || "Pengeluaran Pembangunan"
+            : info.label,
+          isKk: tanpaKkKeluar ? false : info.isKk,
+          keterangan:
+            r.keterangan ||
+            (keluar ? "Pengeluaran pembangunan" : "Dana pembangunan"),
           nominal: parseNominal(r.nominal),
-          isKeluar: isPengeluaran(r),
+          isKeluar: keluar,
         });
       });
 
       dataJanji.forEach((r) => {
         const info = resolveLabelKk(r);
+        const keluar = isPengeluaran(r);
+        const tanpaKkKeluar = keluar && !info.isKk && info.label === "Tanpa KK";
         gabungan.push({
           tanggal: r.tanggal || "",
           createdAt: r.created_at || "",
-          pos: "Janji Iman",
-          label: info.label,
-          isKk: info.isKk,
+          pos: keluar ? "Janji Iman (Keluar)" : "Janji Iman",
+          label: tanpaKkKeluar
+            ? r.kategori || "Pengeluaran Janji Iman"
+            : info.label,
+          isKk: tanpaKkKeluar ? false : info.isKk,
           keterangan:
-            r.keterangan || `Janji Iman ${ambilTahunRow(r) || tahunIni}`,
+            r.keterangan ||
+            (keluar
+              ? "Pengeluaran Janji Iman"
+              : `Janji Iman ${ambilTahunRow(r) || tahunIni}`),
           nominal: parseNominal(r.nominal),
-          isKeluar: isPengeluaran(r),
+          isKeluar: keluar,
         });
       });
 
