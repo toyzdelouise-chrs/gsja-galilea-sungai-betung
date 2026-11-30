@@ -1,5 +1,6 @@
 (function () {
   const TABLE_NAME = "jemaat";
+  const DAFTAR_SEKTOR = ["Pasar", "Papak Bawah", "Papak Tengah", "Papak Atas"];
 
   // Elemen Umum
   const userEmailEl = document.getElementById("userEmail");
@@ -36,6 +37,7 @@
   const cariJemaatInput = document.getElementById("cariJemaatInput");
   const btnCetakPdf = document.getElementById("btnCetakPdf");
 
+  let activeClient = null;
   let allJemaat = [];
   let kkMap = {}; // { "KK-001": { kode_kk, kepala, sektor, no_hp, alamat } }
 
@@ -134,6 +136,169 @@
     }
   }
 
+  // Modal Edit KK & Status (otomatis dibuat via JS tanpa ubah HTML)
+  function ensureEditModal() {
+    let modal = document.getElementById("modalEditKkJemaat");
+    if (modal) return modal;
+
+    modal = document.createElement("div");
+    modal.id = "modalEditKkJemaat";
+    modal.style.cssText =
+      "display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:9999;align-items:center;justify-content:center;padding:16px;";
+
+    modal.innerHTML = `
+      <div style="background:#fff;border-radius:12px;max-width:440px;width:100%;padding:20px;box-shadow:0 20px 25px -5px rgba(0,0,0,0.2);font-family:inherit;">
+        <h3 style="margin:0 0 4px 0;font-size:18px;color:#0f172a;">Atur KK & Status Jemaat</h3>
+        <p id="editModalNamaInfo" style="margin:0 0 16px 0;font-size:14px;color:#475569;font-weight:600;"></p>
+        <form id="formEditKkJemaat">
+          <input type="hidden" id="editJemaatId" />
+
+          <div style="margin-bottom:12px;">
+            <label for="editKodeKkSelect" style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;color:#334155;">Kartu Keluarga (Kode KK)</label>
+            <select id="editKodeKkSelect" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px;"></select>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label for="editStatusSelect" style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;color:#334155;">Status dalam Keluarga</label>
+            <select id="editStatusSelect" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px;">
+              <option value="Kepala Keluarga">Kepala Keluarga</option>
+              <option value="Istri">Istri</option>
+              <option value="Anak">Anak</option>
+              <option value="Orang Tua">Orang Tua</option>
+              <option value="Anggota Lainnya">Anggota Lainnya</option>
+            </select>
+          </div>
+
+          <div style="margin-bottom:16px;">
+            <label for="editSektorSelect" style="display:block;font-size:13px;font-weight:600;margin-bottom:4px;color:#334155;">Sektor Ibadah Sel</label>
+            <select id="editSektorSelect" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px;">
+              <option value="">-- Pilih Sektor --</option>
+              ${DAFTAR_SEKTOR.map((s) => `<option value="${s}">${s}</option>`).join("")}
+            </select>
+          </div>
+
+          <p id="editModalMsg" style="margin:0 0 12px 0;font-size:13px;min-height:18px;"></p>
+
+          <div style="display:flex;gap:8px;justify-content:flex-end;">
+            <button type="button" id="btnBatalEditKk" style="padding:8px 14px;border:1px solid #cbd5e1;background:#f8fafc;color:#334155;border-radius:6px;cursor:pointer;">Batal</button>
+            <button type="submit" id="btnSimpanEditKk" style="padding:8px 16px;border:none;background:#1d4ed8;color:#fff;font-weight:600;border-radius:6px;cursor:pointer;">Simpan Perubahan</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+
+    const closeModal = () => {
+      modal.style.display = "none";
+    };
+
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closeModal();
+    });
+
+    modal
+      .querySelector("#btnBatalEditKk")
+      .addEventListener("click", closeModal);
+
+    // Jika pilih "+ Buat KK Baru Otomatis", sarankan status Kepala Keluarga
+    modal
+      .querySelector("#editKodeKkSelect")
+      .addEventListener("change", function () {
+        if (this.value === "__NEW__") {
+          modal.querySelector("#editStatusSelect").value = "Kepala Keluarga";
+        } else if (kkMap[this.value]?.sektor) {
+          const sektorEl = modal.querySelector("#editSektorSelect");
+          if (!sektorEl.value) sektorEl.value = kkMap[this.value].sektor;
+        }
+      });
+
+    modal
+      .querySelector("#formEditKkJemaat")
+      .addEventListener("submit", async function (e) {
+        e.preventDefault();
+        if (!activeClient) return;
+
+        const id = modal.querySelector("#editJemaatId").value;
+        const selectedKk = modal.querySelector("#editKodeKkSelect").value;
+        const statusKeluarga = modal.querySelector("#editStatusSelect").value;
+        const sektor = modal.querySelector("#editSektorSelect").value;
+        const submitBtn = modal.querySelector("#btnSimpanEditKk");
+        const msgEl = modal.querySelector("#editModalMsg");
+
+        const finalKodeKk =
+          selectedKk === "__NEW__" ? generateNextKodeKk() : selectedKk || null;
+
+        submitBtn.disabled = true;
+        showMsg(msgEl, "Menyimpan perubahan...", false);
+
+        const { error } = await activeClient
+          .from(TABLE_NAME)
+          .update({
+            kode_kk: finalKodeKk,
+            status_keluarga: statusKeluarga,
+            sektor: sektor || null,
+          })
+          .eq("id", id);
+
+        submitBtn.disabled = false;
+
+        if (error) {
+          showMsg(msgEl, "Gagal memperbarui: " + error.message);
+          return;
+        }
+
+        closeModal();
+        showMsg(
+          messageEl,
+          `Berhasil memperbarui KK (${finalKodeKk || "Tanpa KK"}).`,
+          false,
+        );
+        await loadJemaat(activeClient);
+      });
+
+    return modal;
+  }
+
+  function openEditModal(row) {
+    const modal = ensureEditModal();
+    const nama = row.nama_lengkap || row.nama || "-";
+    const nextKode = generateNextKodeKk();
+
+    modal.querySelector("#editJemaatId").value = row.id;
+    modal.querySelector("#editModalNamaInfo").textContent = `Jemaat: ${nama}`;
+    modal.querySelector("#editModalMsg").textContent = "";
+
+    const kkList = Object.values(kkMap).sort((a, b) =>
+      a.kode_kk.localeCompare(b.kode_kk, undefined, { numeric: true }),
+    );
+
+    const kkSelect = modal.querySelector("#editKodeKkSelect");
+    kkSelect.innerHTML =
+      `<option value="">-- Belum ada KK --</option>` +
+      `<option value="__NEW__">+ Buat KK Baru Otomatis (${escapeHtml(nextKode)})</option>` +
+      kkList
+        .map(
+          (kk) =>
+            `<option value="${escapeHtml(kk.kode_kk)}">${escapeHtml(kk.kode_kk)} - Kel. ${escapeHtml(kk.kepala)}</option>`,
+        )
+        .join("");
+
+    kkSelect.value = row.kode_kk || "";
+
+    const statusSelect = modal.querySelector("#editStatusSelect");
+    const currentStatus = row.status_keluarga || row.hubungan || "Anak";
+    const statusExists = Array.from(statusSelect.options).some(
+      (opt) => opt.value === currentStatus,
+    );
+    statusSelect.value = statusExists ? currentStatus : "Anggota Lainnya";
+
+    const sektorSelect = modal.querySelector("#editSektorSelect");
+    sektorSelect.value = row.sektor || "";
+
+    modal.style.display = "flex";
+  }
+
   function renderRows(rows) {
     if (!tbodyEl) return;
 
@@ -162,7 +327,15 @@
             <td>${sektor}</td>
             <td>${escapeHtml(row.no_hp || "-")}</td>
             <td>${escapeHtml(row.alamat || "-")}</td>
-            <td>
+            <td style="white-space:nowrap;">
+              <button
+                type="button"
+                class="btn-edit-jemaat"
+                data-id="${escapeHtml(row.id)}"
+                style="margin-right:6px;padding:4px 10px;border:none;border-radius:4px;background:#2563eb;color:#fff;cursor:pointer;font-size:12px;"
+              >
+                Edit KK
+              </button>
               <button
                 type="button"
                 class="btn-hapus-jemaat"
@@ -280,6 +453,8 @@
 
   async function init() {
     const client = getClient();
+    activeClient = client;
+
     if (!client) {
       if (statusEl) {
         statusEl.textContent =
@@ -482,9 +657,17 @@
       });
     }
 
-    // Hapus Jemaat (dengan konfirmasi nama)
+    // Aksi Edit KK & Hapus Jemaat pada Tabel
     if (tbodyEl) {
       tbodyEl.addEventListener("click", async function (event) {
+        const editBtn = event.target.closest(".btn-edit-jemaat");
+        if (editBtn) {
+          const id = editBtn.getAttribute("data-id");
+          const row = allJemaat.find((item) => String(item.id) === String(id));
+          if (row) openEditModal(row);
+          return;
+        }
+
         const btn = event.target.closest(".btn-hapus-jemaat");
         if (!btn) return;
 
