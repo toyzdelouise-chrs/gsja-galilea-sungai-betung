@@ -13,8 +13,9 @@
         margin-bottom: 1.5rem;
       }
       .keu-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
+        background: rgba(255, 255, 255, 0.95);
+        border: 1px solid rgba(220, 38, 38, 0.16);
+        border-top: 4px solid #dc2626;
         border-radius: 0.85rem;
         padding: 1.1rem 1.25rem;
         box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
@@ -47,9 +48,9 @@
         width: auto;
       }
       .tab-btn.active {
-        background: #0f172a;
+        background: linear-gradient(135deg, #b91c1c 0%, #7f1d1d 100%);
         color: #ffffff;
-        border-color: #0f172a;
+        border-color: #991b1b;
       }
       .tab-panel {
         display: none;
@@ -176,16 +177,6 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .keu-card {
-        background: rgba(255, 255, 255, 0.95);
-        border: 1px solid rgba(220, 38, 38, 0.16);
-        border-top: 4px solid #dc2626;
-      }
-      .tab-btn.active {
-        background: linear-gradient(135deg, #b91c1c 0%, #7f1d1d 100%);
-        color: #ffffff;
-        border-color: #991b1b;
-      }
       @media (max-width: 768px) {
         .page-header {
           flex-direction: column-reverse;
@@ -260,7 +251,7 @@
             <span class="keu-card-value" id="totalPersepuluhanCard">Rp 0</span>
           </div>
           <div class="keu-card">
-            <span class="keu-card-label">Total Dana Pembangunan</span>
+            <span class="keu-card-label">Saldo Dana Pembangunan</span>
             <span class="keu-card-value" id="totalPembangunanCard">Rp 0</span>
           </div>
           <div class="keu-card">
@@ -405,16 +396,21 @@
           </section>
         </div>
 
-        <!-- TAB 2: PEMBANGUNAN -->
+        <!-- TAB 2: PEMBANGUNAN (MASUK & KELUAR) -->
         <div id="tabPembangunan" class="tab-panel">
           <section>
-            <h2>Input Dana Pembangunan</h2>
+            <h2>Input Transaksi Dana Pembangunan</h2>
             <form id="formPembangunan">
               <div class="keu-grid-2">
                 <div>
-                  <label for="pembJemaatSelect">Nama Penyetor (Jemaat)</label>
-                  <select id="pembJemaatSelect" class="keu-select" required>
-                    <option value="">-- Pilih Nama Penyetor --</option>
+                  <label for="pembJenisSelect">Jenis Transaksi</label>
+                  <select id="pembJenisSelect" class="keu-select" required>
+                    <option value="Pemasukan">
+                      Pemasukan (Setoran / Donasi)
+                    </option>
+                    <option value="Pengeluaran">
+                      Pengeluaran (Penarikan / Belanja Bahan)
+                    </option>
                   </select>
                 </div>
                 <div>
@@ -431,13 +427,25 @@
                 </div>
               </div>
 
-              <div id="pembKkInfo" class="kk-detect-box warning">
-                Pilih nama penyetor untuk mendeteksi kode KK secara otomatis.
+              <!-- Muncul otomatis saat Pemasukan, disembunyikan saat Pengeluaran -->
+              <div id="pembPenyetorWrap">
+                <div>
+                  <label for="pembJemaatSelect">Nama Penyetor (Jemaat)</label>
+                  <select id="pembJemaatSelect" class="keu-select" required>
+                    <option value="">-- Pilih Nama Penyetor --</option>
+                  </select>
+                </div>
+
+                <div id="pembKkInfo" class="kk-detect-box warning">
+                  Pilih nama penyetor untuk mendeteksi kode KK secara otomatis.
+                </div>
               </div>
 
               <div class="keu-grid-2">
                 <div>
-                  <label for="pembTanggalInput">Tanggal Setor</label>
+                  <label for="pembTanggalInput" id="pembTanggalLabel">
+                    Tanggal Transaksi
+                  </label>
                   <input
                     type="date"
                     id="pembTanggalInput"
@@ -446,7 +454,9 @@
                   />
                 </div>
                 <div>
-                  <label for="pembKetInput">Keterangan (Opsional)</label>
+                  <label for="pembKetInput" id="pembKetLabel">
+                    Keterangan (Opsional)
+                  </label>
                   <input
                     type="text"
                     id="pembKetInput"
@@ -464,15 +474,15 @@
           </section>
 
           <section>
-            <h2>Rekap Dana Pembangunan per KK</h2>
+            <h2>Rekap Setoran Pembangunan per KK</h2>
             <div class="table-wrapper">
               <table>
                 <thead>
                   <tr>
                     <th>Kode KK</th>
                     <th>Kepala Keluarga</th>
-                    <th>Jumlah Transaksi</th>
-                    <th>Total Pembangunan</th>
+                    <th>Jumlah Setoran</th>
+                    <th>Total Setoran</th>
                   </tr>
                 </thead>
                 <tbody id="tbodyRekapPembangunan">
@@ -485,12 +495,13 @@
           </section>
 
           <section>
-            <h2>Riwayat Setoran Pembangunan</h2>
+            <h2>Riwayat Transaksi Dana Pembangunan</h2>
             <div class="table-wrapper">
               <table>
                 <thead>
                   <tr>
                     <th>Tanggal</th>
+                    <th>Jenis</th>
                     <th>Kode KK & Keluarga</th>
                     <th>Disetor Oleh</th>
                     <th>Nominal</th>
@@ -500,7 +511,7 @@
                 </thead>
                 <tbody id="tbodyPembangunan">
                   <tr>
-                    <td colspan="6">Memuat riwayat pembangunan...</td>
+                    <td colspan="7">Memuat riwayat pembangunan...</td>
                   </tr>
                 </tbody>
               </table>
